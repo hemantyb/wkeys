@@ -1,0 +1,347 @@
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+/// Named anchor presets for placement on screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AnchorPreset {
+    #[default]
+    BottomRight,
+    BottomLeft,
+    TopRight,
+    TopLeft,
+    BottomCenter,
+    TopCenter,
+}
+
+impl AnchorPreset {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s.trim().to_ascii_lowercase().as_str() {
+            "bottom-right" => Self::BottomRight,
+            "bottom-left" => Self::BottomLeft,
+            "top-right" => Self::TopRight,
+            "top-left" => Self::TopLeft,
+            "bottom-center" => Self::BottomCenter,
+            "top-center" => Self::TopCenter,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub anchor: AnchorPreset,
+    pub margin_x: f32,
+    pub margin_y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub max_items: usize,
+    pub fade_secs: f32,
+    pub font_size: f32,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            anchor: AnchorPreset::BottomRight,
+            margin_x: 24.0,
+            margin_y: 24.0,
+            width: 900.0,
+            height: 120.0,
+            max_items: 8,
+            fade_secs: 3.0,
+            font_size: 14.0,
+        }
+    }
+}
+
+const DEFAULT_CONFIG_TOML: &str = r#"# wkeys configuration
+# Changes take effect on restart. CLI flags override these values.
+
+# Screen anchor: bottom-right, bottom-left, top-right, top-left,
+# bottom-center, or top-center.
+anchor = "bottom-right"
+
+# Distance from the anchored horizontal/vertical edges, in pixels.
+margin_x = 24.0
+margin_y = 24.0
+
+# Overlay window size in pixels.
+width = 900.0
+height = 120.0
+
+# Maximum number of recent key presses shown at once.
+max_items = 8
+
+# Seconds before a key press fades away.
+fade_secs = 3.0
+
+# Chip text size in pixels.
+font_size = 14.0
+"#;
+
+/// Resolve the config file path: `--config` override, else
+/// `$XDG_CONFIG_HOME/wkeys/config.toml` or `~/.config/wkeys/config.toml`.
+pub fn config_path(cli_override: Option<&str>) -> PathBuf {
+    if let Some(path) = cli_override {
+        return PathBuf::from(path);
+    }
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        if !xdg.is_empty() {
+            return PathBuf::from(xdg).join("wkeys").join("config.toml");
+        }
+    }
+    let home = std::env::var_os("HOME").unwrap_or_default();
+    PathBuf::from(home)
+        .join(".config")
+        .join("wkeys")
+        .join("config.toml")
+}
+
+/// Load config from `path`. Missing file: write commented defaults and use
+/// them. Unparseable/out-of-range values: warn on stderr, fall back to
+/// defaults for the affected values. Never fails.
+pub fn load(path: &std::path::Path) -> Config {
+    let mut cfg = Config::default();
+
+    if !path.exists() {
+        if let Some(parent) = path.parent() {
+            if let Err(err) = std::fs::create_dir_all(parent) {
+                eprintln!(
+                    "wkeys: warning: could not create config dir {}: {err}; using defaults",
+                    parent.display()
+                );
+                return cfg;
+            }
+        }
+        if let Err(err) = std::fs::write(path, DEFAULT_CONFIG_TOML) {
+            eprintln!(
+                "wkeys: warning: could not write default config {}: {err}; using defaults",
+                path.display()
+            );
+        }
+        return cfg;
+    }
+
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) => {
+            eprintln!(
+                "wkeys: warning: could not read config {}: {err}; using defaults",
+                path.display()
+            );
+            return cfg;
+        }
+    };
+
+    match toml::from_str::<Config>(&text) {
+        Ok(parsed) => cfg = parsed,
+        Err(err) => {
+            eprintln!(
+                "wkeys: warning: invalid config {} ({err}); using defaults",
+                path.display()
+            );
+            return cfg;
+        }
+    }
+
+    sanitize(&mut cfg);
+    cfg
+}
+
+/// Clamp/replace out-of-range values with defaults, warning per field.
+fn sanitize(cfg: &mut Config) {
+    fn check(name: &str, value: &mut f32, min: f32, max: f32, default: f32) {
+        if !value.is_finite() || *value < min || *value > max {
+            eprintln!(
+                "wkeys: warning: config {name} = {value} out of range [{min}, {max}]; using {default}"
+            );
+            *value = default;
+        }
+    }
+    let d = Config::default();
+    check("margin_x", &mut cfg.margin_x, 0.0, 500.0, d.margin_x);
+    check("margin_y", &mut cfg.margin_y, 0.0, 500.0, d.margin_y);
+    check("width", &mut cfg.width, 100.0, 4000.0, d.width);
+    check("height", &mut cfg.height, 40.0, 1000.0, d.height);
+    check("fade_secs", &mut cfg.fade_secs, 0.5, 60.0, d.fade_secs);
+    check("font_size", &mut cfg.font_size, 8.0, 72.0, d.font_size);
+    if !(1..=50).contains(&cfg.max_items) {
+        eprintln!(
+            "wkeys: warning: config max_items = {} out of range [1, 50]; using {}",
+            cfg.max_items, d.max_items
+        );
+        cfg.max_items = d.max_items;
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CliOverrides {
+    pub config_path: Option<String>,
+    pub anchor: Option<AnchorPreset>,
+    pub margin_x: Option<f32>,
+    pub margin_y: Option<f32>,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub max_items: Option<usize>,
+    pub fade_secs: Option<f32>,
+    pub font_size: Option<f32>,
+}
+
+const USAGE: &str = "\
+wkeys - keystroke visualizer for Wayland
+
+Usage: wkeys [OPTIONS]
+
+Options:
+      --config <PATH>     Config file path (default: ~/.config/wkeys/config.toml)
+      --anchor <ANCHOR>   bottom-right (default), bottom-left, top-right,
+                          top-left, bottom-center, top-center
+      --margin-x <PX>     Horizontal margin from the anchored edge (default 24)
+      --margin-y <PX>     Vertical margin from the anchored edge (default 24)
+      --width <PX>        Window width (default 900)
+      --height <PX>       Window height (default 120)
+      --max-items <N>     Recent presses shown at once (default 8)
+      --fade-secs <S>     Seconds before a press fades away (default 3)
+      --font-size <PX>    Chip text size (default 14)
+  -h, --help              Show this help and exit
+
+Config file values are overridden by these flags.
+";
+
+fn parse_f32(flag: &str, value: &str) -> f32 {
+    value.parse().unwrap_or_else(|_| {
+        eprintln!("wkeys: invalid value for {flag}: {value:?} (expected a number)");
+        std::process::exit(2);
+    })
+}
+
+fn parse_usize(flag: &str, value: &str) -> usize {
+    value.parse().unwrap_or_else(|_| {
+        eprintln!("wkeys: invalid value for {flag}: {value:?} (expected an integer)");
+        std::process::exit(2);
+    })
+}
+
+/// Parse CLI args (excluding program name). `--help` prints usage and exits 0;
+/// unknown/invalid arguments exit 2 so typos don't silently do nothing.
+pub fn parse_cli(args: &[String]) -> CliOverrides {
+    let mut out = CliOverrides::default();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let mut take_value = |flag: &str| -> String {
+            iter.next().cloned().unwrap_or_else(|| {
+                eprintln!("wkeys: {flag} requires a value\n\n{USAGE}");
+                std::process::exit(2);
+            })
+        };
+        match arg.as_str() {
+            "-h" | "--help" => {
+                print!("{USAGE}");
+                std::process::exit(0);
+            }
+            "--config" => out.config_path = Some(take_value("--config")),
+            "--anchor" => {
+                let v = take_value("--anchor");
+                out.anchor = Some(AnchorPreset::parse(&v).unwrap_or_else(|| {
+                    eprintln!("wkeys: invalid --anchor value: {v:?} (expected bottom-right, bottom-left, top-right, top-left, bottom-center, or top-center)");
+                    std::process::exit(2);
+                }));
+            }
+            "--margin-x" => out.margin_x = Some(parse_f32("--margin-x", &take_value("--margin-x"))),
+            "--margin-y" => out.margin_y = Some(parse_f32("--margin-y", &take_value("--margin-y"))),
+            "--width" => out.width = Some(parse_f32("--width", &take_value("--width"))),
+            "--height" => out.height = Some(parse_f32("--height", &take_value("--height"))),
+            "--max-items" => {
+                out.max_items = Some(parse_usize("--max-items", &take_value("--max-items")))
+            }
+            "--fade-secs" => {
+                out.fade_secs = Some(parse_f32("--fade-secs", &take_value("--fade-secs")))
+            }
+            "--font-size" => {
+                out.font_size = Some(parse_f32("--font-size", &take_value("--font-size")))
+            }
+            other => {
+                eprintln!("wkeys: unknown argument: {other}\n\n{USAGE}");
+                std::process::exit(2);
+            }
+        }
+    }
+    out
+}
+
+impl Config {
+    /// Apply CLI overrides on top of file/default values, then re-sanitize.
+    pub fn apply_cli(&mut self, cli: &CliOverrides) {
+        if let Some(v) = cli.anchor {
+            self.anchor = v;
+        }
+        if let Some(v) = cli.margin_x {
+            self.margin_x = v;
+        }
+        if let Some(v) = cli.margin_y {
+            self.margin_y = v;
+        }
+        if let Some(v) = cli.width {
+            self.width = v;
+        }
+        if let Some(v) = cli.height {
+            self.height = v;
+        }
+        if let Some(v) = cli.max_items {
+            self.max_items = v;
+        }
+        if let Some(v) = cli.fade_secs {
+            self.fade_secs = v;
+        }
+        if let Some(v) = cli.font_size {
+            self.font_size = v;
+        }
+        sanitize(self);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_match_previous_hardcoded_values() {
+        let d = Config::default();
+        assert_eq!(d.anchor, AnchorPreset::BottomRight);
+        assert_eq!(d.margin_x, 24.0);
+        assert_eq!(d.margin_y, 24.0);
+        assert_eq!(d.width, 900.0);
+        assert_eq!(d.height, 120.0);
+        assert_eq!(d.max_items, 8);
+        assert_eq!(d.fade_secs, 3.0);
+    }
+
+    #[test]
+    fn anchor_parse_names() {
+        assert_eq!(AnchorPreset::parse("top-left"), Some(AnchorPreset::TopLeft));
+        assert_eq!(AnchorPreset::parse("bogus"), None);
+    }
+
+    #[test]
+    fn parses_partial_toml_with_defaults() {
+        let cfg: Config = toml::from_str("max_items = 4\nanchor = \"top-left\"\n").unwrap();
+        assert_eq!(cfg.max_items, 4);
+        assert_eq!(cfg.anchor, AnchorPreset::TopLeft);
+        assert_eq!(cfg.width, 900.0);
+    }
+
+    #[test]
+    fn sanitize_resets_out_of_range() {
+        let mut cfg = Config {
+            max_items: 0,
+            fade_secs: 999.0,
+            ..Config::default()
+        };
+        sanitize(&mut cfg);
+        assert_eq!(cfg.max_items, 8);
+        assert_eq!(cfg.fade_secs, 3.0);
+    }
+}

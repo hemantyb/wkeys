@@ -6034,6 +6034,8 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "libc",
+ "serde",
+ "toml 0.8.23",
  "xkbcommon",
 ]
 

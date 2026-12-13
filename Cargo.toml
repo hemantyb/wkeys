@@ -9,3 +9,5 @@ gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland"] }
 evdev = "0.13"
 xkbcommon = "0.8"
 libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"

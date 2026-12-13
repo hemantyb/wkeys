@@ -46,5 +46,26 @@ keyboard focus and clicks pass straight through it.
 cargo run --release
 ```
 
-It runs in the foreground; stop it with `Ctrl+C`. There is no config file
-yet — placement, history length (8), and fade time (3s) are fixed defaults.
+It runs in the foreground; stop it with `Ctrl+C`.
+
+## Configuration
+
+Settings live in `~/.config/wkeys/config.toml` (created with commented
+defaults on first run) and can be overridden per-invocation with CLI flags.
+Precedence: CLI > config file > built-in defaults. Invalid values warn on
+stderr and fall back to defaults; changes apply on restart.
+
+```toml
+anchor = "bottom-right"  # bottom-right, bottom-left, top-right, top-left, bottom-center, top-center
+margin_x = 24.0          # px from the anchored horizontal edge
+margin_y = 24.0          # px from the anchored vertical edge
+width = 900.0            # window width in px
+height = 120.0           # window height in px
+max_items = 8            # recent presses shown at once (1-50)
+fade_secs = 3.0          # seconds before a press fades away (0.5-60)
+font_size = 14.0         # chip text size in px (8-72)
+```
+
+Equivalent flags: `--anchor`, `--margin-x`, `--margin-y`, `--width`,
+`--height`, `--max-items`, `--fade-secs`, `--font-size`, plus
+`--config <PATH>` and `--help` (see `wkeys --help`).

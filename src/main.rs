@@ -1,3 +1,4 @@
+mod config;
 mod input;
 
 use std::sync::mpsc;
@@ -5,16 +6,15 @@ use std::time::{Duration, Instant};
 
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui::{
-    App, AppContext, Bounds, Context, IntoElement, ParentElement, QuitMode,
-    Render, Styled, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowKind, WindowOptions, div, point, px, rgba, size,
+    App, AppContext, Bounds, Context, IntoElement, ParentElement, QuitMode, Render, Styled, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, point, px, rgba,
+    size,
 };
 use gpui_platform::application;
 
+use crate::config::{AnchorPreset, Config};
 use crate::input::{InputEvent, spawn_input_listener};
 
-const MAX_ITEMS: usize = 8;
-const ITEM_TTL: Duration = Duration::from_secs(3);
 const TICK_MS: u64 = 100;
 
 #[derive(Clone)]
@@ -31,17 +31,23 @@ struct WKeys {
     /// True for a layer-shell overlay (click-through, invisible when idle);
     /// false for the fallback normal window (shown so it can be found/moved).
     is_overlay: bool,
+    cfg: Config,
 }
 
 impl WKeys {
-    fn new(is_overlay: bool, _cx: &mut Context<Self>) -> Self {
+    fn new(is_overlay: bool, cfg: Config, _cx: &mut Context<Self>) -> Self {
         Self {
             entries: Vec::new(),
             error: None,
             rx: spawn_input_listener(),
             input_region_cleared: false,
             is_overlay,
+            cfg,
         }
+    }
+
+    fn ttl(&self) -> Duration {
+        Duration::from_secs_f32(self.cfg.fade_secs.max(0.05))
     }
 
     fn poll_input(&mut self, cx: &mut Context<Self>) {
@@ -53,8 +59,8 @@ impl WKeys {
                         label,
                         at: Instant::now(),
                     });
-                    if self.entries.len() > MAX_ITEMS {
-                        let drain = self.entries.len() - MAX_ITEMS;
+                    if self.entries.len() > self.cfg.max_items {
+                        let drain = self.entries.len() - self.cfg.max_items;
                         self.entries.drain(0..drain);
                     }
                     changed = true;
@@ -69,8 +75,8 @@ impl WKeys {
         // Expire old entries.
         let before = self.entries.len();
         let now = Instant::now();
-        self.entries
-            .retain(|e| now.duration_since(e.at) <= ITEM_TTL);
+        let ttl = self.ttl();
+        self.entries.retain(|e| now.duration_since(e.at) <= ttl);
         if self.entries.len() != before {
             changed = true;
         }
@@ -144,7 +150,7 @@ impl Render for WKeys {
         } else {
             for entry in &self.entries {
                 let age = now.saturating_duration_since(entry.at).as_secs_f32();
-                let t = (age / ITEM_TTL.as_secs_f32()).clamp(0.0, 1.0);
+                let t = (age / self.ttl().as_secs_f32()).clamp(0.0, 1.0);
                 // Fade out toward the end.
                 let alpha = (1.0 - t).powf(1.2);
                 let bg_alpha = (0.85 * alpha).clamp(0.15, 0.9);
@@ -177,7 +183,7 @@ impl Render for WKeys {
                         .border_1()
                         .border_color(border)
                         .text_color(text)
-                        .text_sm()
+                        .text_size(px(self.cfg.font_size))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .child(entry.label.clone()),
                 );
@@ -197,15 +203,35 @@ impl Render for WKeys {
     }
 }
 
-const WINDOW_W: f32 = 900.0;
-const WINDOW_H: f32 = 120.0;
-const MARGIN: f32 = 24.0;
+fn layer_shell_options(cfg: &Config) -> WindowOptions {
+    let (anchor, margin) = match cfg.anchor {
+        AnchorPreset::BottomRight => (
+            Anchor::BOTTOM | Anchor::RIGHT,
+            (px(0.0), px(cfg.margin_x), px(cfg.margin_y), px(0.0)),
+        ),
+        AnchorPreset::BottomLeft => (
+            Anchor::BOTTOM | Anchor::LEFT,
+            (px(0.0), px(0.0), px(cfg.margin_y), px(cfg.margin_x)),
+        ),
+        AnchorPreset::TopRight => (
+            Anchor::TOP | Anchor::RIGHT,
+            (px(cfg.margin_y), px(cfg.margin_x), px(0.0), px(0.0)),
+        ),
+        AnchorPreset::TopLeft => (
+            Anchor::TOP | Anchor::LEFT,
+            (px(cfg.margin_y), px(0.0), px(0.0), px(cfg.margin_x)),
+        ),
+        AnchorPreset::BottomCenter => (
+            Anchor::BOTTOM,
+            (px(0.0), px(0.0), px(cfg.margin_y), px(0.0)),
+        ),
+        AnchorPreset::TopCenter => (Anchor::TOP, (px(cfg.margin_y), px(0.0), px(0.0), px(0.0))),
+    };
 
-fn layer_shell_options() -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds {
             origin: point(px(0.0), px(0.0)),
-            size: size(px(WINDOW_W), px(WINDOW_H)),
+            size: size(px(cfg.width), px(cfg.height)),
         })),
         titlebar: None,
         window_background: WindowBackgroundAppearance::Transparent,
@@ -214,37 +240,52 @@ fn layer_shell_options() -> WindowOptions {
         kind: WindowKind::LayerShell(LayerShellOptions {
             namespace: "wkeys".to_string(),
             layer: Layer::Overlay,
-            anchor: Anchor::BOTTOM | Anchor::RIGHT,
+            anchor,
             exclusive_zone: Some(px(0.0)),
             exclusive_edge: None,
-            margin: Some((px(0.0), px(MARGIN), px(MARGIN), px(0.0))), // top, right, bottom, left
+            // CSS order: top, right, bottom, left.
+            margin: Some(margin),
             keyboard_interactivity: KeyboardInteractivity::None,
         }),
         ..Default::default()
     }
 }
 
-/// Bottom-right bounds on the primary display, clamped to the display size.
-fn fallback_bounds(cx: &App) -> Bounds<gpui::Pixels> {
-    let win_size = size(px(WINDOW_W), px(WINDOW_H));
+/// Anchored bounds on the primary display, clamped to the display size.
+fn fallback_bounds(cx: &App, cfg: &Config) -> Bounds<gpui::Pixels> {
+    let win_size = size(px(cfg.width), px(cfg.height));
     let Some(display) = cx.primary_display() else {
         return Bounds::centered(None, win_size, cx);
     };
     let area = display.bounds();
     let width = win_size.width.min(area.size.width);
     let height = win_size.height.min(area.size.height);
+    let origin_x = match cfg.anchor {
+        AnchorPreset::BottomRight | AnchorPreset::TopRight => {
+            area.origin.x + area.size.width - width - px(cfg.margin_x)
+        }
+        AnchorPreset::BottomLeft | AnchorPreset::TopLeft => area.origin.x + px(cfg.margin_x),
+        AnchorPreset::BottomCenter | AnchorPreset::TopCenter => {
+            area.origin.x + (area.size.width - width) / 2.0
+        }
+    };
+    let origin_y = match cfg.anchor {
+        AnchorPreset::BottomRight | AnchorPreset::BottomLeft | AnchorPreset::BottomCenter => {
+            area.origin.y + area.size.height - height - px(cfg.margin_y)
+        }
+        AnchorPreset::TopRight | AnchorPreset::TopLeft | AnchorPreset::TopCenter => {
+            area.origin.y + px(cfg.margin_y)
+        }
+    };
     Bounds {
-        origin: point(
-            area.origin.x + area.size.width - width - px(MARGIN),
-            area.origin.y + area.size.height - height - px(MARGIN),
-        ),
+        origin: point(origin_x, origin_y),
         size: size(width, height),
     }
 }
 
-fn normal_window_options(cx: &App) -> WindowOptions {
+fn normal_window_options(cx: &App, cfg: &Config) -> WindowOptions {
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(fallback_bounds(cx))),
+        window_bounds: Some(WindowBounds::Windowed(fallback_bounds(cx, cfg))),
         window_background: WindowBackgroundAppearance::Transparent,
         focus: false,
         show: true,
@@ -253,8 +294,8 @@ fn normal_window_options(cx: &App) -> WindowOptions {
     }
 }
 
-fn build_view(is_overlay: bool, cx: &mut App) -> gpui::Entity<WKeys> {
-    let view = cx.new(|cx| WKeys::new(is_overlay, cx));
+fn build_view(is_overlay: bool, cfg: Config, cx: &mut App) -> gpui::Entity<WKeys> {
+    let view = cx.new(|cx| WKeys::new(is_overlay, cfg, cx));
     view.update(cx, |this, cx| this.poll_input(cx));
     view
 }
@@ -272,16 +313,28 @@ fn main() {
         std::process::exit(1);
     }
 
+    // Config: file defaults, overridden by CLI flags. Changes apply on restart.
+    let cli = crate::config::parse_cli(&std::env::args().skip(1).collect::<Vec<_>>());
+    let cfg_path = crate::config::config_path(cli.config_path.as_deref());
+    let mut cfg = crate::config::load(&cfg_path);
+    cfg.apply_cli(&cli);
+    let cfg = std::rc::Rc::new(cfg);
+
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(|cx: &mut App| {
+        .run(move |cx: &mut App| {
+            let cfg = cfg.clone();
             // Preferred path: click-through layer-shell overlay. Compositors
             // without zwlr_layer_shell_v1 (e.g. GNOME Shell/Mutter) reject
             // this window — detect that and fall back to a normal window
             // instead of running windowless forever.
-            let overlay = cx.open_window(layer_shell_options(), |_, cx| build_view(true, cx));
+            let overlay_cfg = (*cfg).clone();
+            let overlay = cx.open_window(layer_shell_options(&overlay_cfg), |_, cx| {
+                build_view(true, overlay_cfg, cx)
+            });
 
             cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+                let cfg = cfg;
                 match overlay.await {
                     Ok(_) => {}
                     Err(err) => {
@@ -291,10 +344,12 @@ fn main() {
                              (GNOME Shell/Mutter doesn't). Falling back to a normal \
                              window — it won't be click-through or always-on-top."
                         );
-                        let fallback =
-                            cx.update(|cx| cx.open_window(normal_window_options(cx), |_, cx| {
-                                build_view(false, cx)
-                            }));
+                        let fallback = cx.update(|cx| {
+                            let cfg = cfg.clone();
+                            cx.open_window(normal_window_options(cx, &cfg), move |_, cx| {
+                                build_view(false, (*cfg).clone(), cx)
+                            })
+                        });
                         if let Err(err) = fallback.await {
                             eprintln!("wkeys: failed to open fallback window: {err:#}");
                             cx.update(|cx| cx.quit());
