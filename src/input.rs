@@ -312,14 +312,9 @@ fn normalize_label(label: &str) -> String {
         "BackSpace" => "Backspace".to_string(),
         "ISO_Left_Tab" => "Tab".to_string(),
         "Print" => "PrintScreen".to_string(),
-        other => {
-            // Single-char labels: uppercase for display consistency.
-            let chars: Vec<char> = other.chars().collect();
-            if chars.len() == 1 {
-                return chars[0].to_uppercase().to_string();
-            }
-            other.to_string()
-        }
+        // Preserve case as resolved by XKB: lowercase when Caps Lock is off,
+        // uppercase when it's on (or Shift is held).
+        other => other.to_string(),
     }
 }
 
@@ -462,7 +457,8 @@ mod tests {
         assert_eq!(normalize_label("Return"), "Enter");
         assert_eq!(normalize_label("Escape"), "Esc");
         assert_eq!(normalize_label("BackSpace"), "Backspace");
-        assert_eq!(normalize_label("a"), "A");
+        assert_eq!(normalize_label("a"), "a");
+        assert_eq!(normalize_label("A"), "A");
         assert_eq!(normalize_label("  "), "");
     }
 

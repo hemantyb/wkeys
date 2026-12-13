@@ -1,7 +1,7 @@
 # wkeys
 
-A KeyCastr-style keystroke visualizer for **Wayland** on Linux, built with
-[GPUI](https://github.com/zed-industries/zed) (`gpui` 0.3).
+A Keystroke Visualizer for **Wayland** on Linux, built with
+[GPUI](https://gpui.rs) (`gpui` 0.3).
 
 Press keys anywhere and a small overlay strip appears in the bottom-right
 corner showing the most recent presses — modifier combos (`Ctrl+Shift+P`),
