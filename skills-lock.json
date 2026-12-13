@@ -1,0 +1,33 @@
+{
+  "skills": {
+    "gpui-kit": {
+      "commit": "c21e755cb4af6e97a74315eea2a9c40884eb2abc",
+      "computedHash": "dd0794ae29721882510a89c0f90faa61aeb25c370b9df90e4310e7d709d8f041",
+      "skillPath": "skills/gpui-kit/SKILL.md",
+      "source": "longbridge/gpui-kit",
+      "sourceType": "github"
+    },
+    "gpui-kit-design-guides": {
+      "commit": "c21e755cb4af6e97a74315eea2a9c40884eb2abc",
+      "computedHash": "2c1e75bcbaee18aea9908aed7799c5c6eb00b37127b7cec2d9f99bbffe3df3ea",
+      "skillPath": "skills/gpui-kit-design-guides/SKILL.md",
+      "source": "longbridge/gpui-kit",
+      "sourceType": "github"
+    },
+    "grill-me": {
+      "commit": "8497ce434abe59d36dc159ef47d46b4f84912c4f",
+      "computedHash": "ab1acb9fbd9eaee03da254abb8a8de228d1e7a07475fe959da4a5eefa34ea4b9",
+      "skillPath": "skills/productivity/grill-me/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "grilling": {
+      "commit": "8497ce434abe59d36dc159ef47d46b4f84912c4f",
+      "computedHash": "d5a97de4772ce8bd340be2870235fe94a0c97ec19cfb33f1d9459d59a9dbbd40",
+      "skillPath": "skills/productivity/grilling/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
