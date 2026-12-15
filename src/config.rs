@@ -40,6 +40,9 @@ pub struct Config {
     pub max_items: usize,
     pub fade_secs: f32,
     pub font_size: f32,
+    /// Capture mouse/touchpad button presses in addition to keyboard keys.
+    /// Default off: pointer-only devices are not opened at all.
+    pub capture_pointer: bool,
 }
 
 impl Default for Config {
@@ -53,6 +56,7 @@ impl Default for Config {
             max_items: 8,
             fade_secs: 3.0,
             font_size: 14.0,
+            capture_pointer: false,
         }
     }
 }
@@ -80,6 +84,11 @@ fade_secs = 3.0
 
 # Chip text size in pixels.
 font_size = 14.0
+
+# Capture mouse/touchpad button presses (Mouse Left, Mouse Right, ...) in
+# addition to keyboard keys. When false (default), pointer-only devices are
+# not opened at all; hybrid keyboard+pointer devices still provide keys.
+capture_pointer = false
 "#;
 
 /// Resolve the config file path: `--config` override, else
@@ -188,6 +197,7 @@ pub struct CliOverrides {
     pub max_items: Option<usize>,
     pub fade_secs: Option<f32>,
     pub font_size: Option<f32>,
+    pub capture_pointer: Option<bool>,
 }
 
 const USAGE: &str = "\
@@ -206,6 +216,9 @@ Options:
       --max-items <N>     Recent presses shown at once (default 8)
       --fade-secs <S>     Seconds before a press fades away (default 3)
       --font-size <PX>    Chip text size (default 14)
+      --capture-pointer   Enable mouse/touchpad button capture (default off)
+      --no-capture-pointer
+                          Disable mouse/touchpad button capture
   -h, --help              Show this help and exit
 
 Config file values are overridden by these flags.
@@ -263,6 +276,8 @@ pub fn parse_cli(args: &[String]) -> CliOverrides {
             "--font-size" => {
                 out.font_size = Some(parse_f32("--font-size", &take_value("--font-size")))
             }
+            "--capture-pointer" => out.capture_pointer = Some(true),
+            "--no-capture-pointer" => out.capture_pointer = Some(false),
             other => {
                 eprintln!("wkeys: unknown argument: {other}\n\n{USAGE}");
                 std::process::exit(2);
@@ -299,6 +314,9 @@ impl Config {
         if let Some(v) = cli.font_size {
             self.font_size = v;
         }
+        if let Some(v) = cli.capture_pointer {
+            self.capture_pointer = v;
+        }
         sanitize(self);
     }
 }
@@ -317,6 +335,7 @@ mod tests {
         assert_eq!(d.height, 120.0);
         assert_eq!(d.max_items, 8);
         assert_eq!(d.fade_secs, 3.0);
+        assert!(!d.capture_pointer);
     }
 
     #[test]
@@ -331,6 +350,38 @@ mod tests {
         assert_eq!(cfg.max_items, 4);
         assert_eq!(cfg.anchor, AnchorPreset::TopLeft);
         assert_eq!(cfg.width, 900.0);
+        // Missing key (e.g. config written before this setting existed)
+        // means keyboard-only.
+        assert!(!cfg.capture_pointer);
+    }
+
+    #[test]
+    fn capture_pointer_toml_and_cli_override() {
+        let cfg: Config = toml::from_str("capture_pointer = true\n").unwrap();
+        assert!(cfg.capture_pointer);
+
+        let mut cfg = Config::default();
+        cfg.apply_cli(&CliOverrides {
+            capture_pointer: Some(true),
+            ..Default::default()
+        });
+        assert!(cfg.capture_pointer);
+
+        cfg.apply_cli(&CliOverrides {
+            capture_pointer: Some(false),
+            ..Default::default()
+        });
+        assert!(!cfg.capture_pointer);
+    }
+
+    #[test]
+    fn capture_pointer_cli_flags() {
+        let on = parse_cli(&["--capture-pointer".to_string()]);
+        assert_eq!(on.capture_pointer, Some(true));
+        let off = parse_cli(&["--no-capture-pointer".to_string()]);
+        assert_eq!(off.capture_pointer, Some(false));
+        let none = parse_cli(&[]);
+        assert_eq!(none.capture_pointer, None);
     }
 
     #[test]

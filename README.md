@@ -4,8 +4,9 @@ A Keystroke Visualizer for **Wayland** on Linux, built with
 [GPUI](https://gpui.rs) (`gpui` 0.3).
 
 Press keys anywhere and a small overlay strip appears in the bottom-right
-corner showing the most recent presses — modifier combos (`Ctrl+Shift+P`),
-plain keys, and mouse buttons — fading out after ~3 seconds. The overlay is
+corner showing the most recent presses — modifier combos (`Ctrl+Shift+P`)
+and plain keys — fading out after ~3 seconds. Mouse/touchpad button
+presses can be enabled with `capture_pointer` (off by default). The overlay is
 a `wlr-layer-shell` surface on the overlay layer with
 `KeyboardInteractivity::None` and an empty input region, so it never takes
 keyboard focus and clicks pass straight through it.
@@ -64,8 +65,14 @@ height = 120.0           # window height in px
 max_items = 8            # recent presses shown at once (1-50)
 fade_secs = 3.0          # seconds before a press fades away (0.5-60)
 font_size = 14.0         # chip text size in px (8-72)
+capture_pointer = false  # also show mouse/touchpad button presses
 ```
 
+When `capture_pointer` is false (the default), pointer-only devices are
+not opened at all; hybrid keyboard+pointer devices still provide keyboard
+events, with pointer buttons ignored.
+
 Equivalent flags: `--anchor`, `--margin-x`, `--margin-y`, `--width`,
-`--height`, `--max-items`, `--fade-secs`, `--font-size`, plus
-`--config <PATH>` and `--help` (see `wkeys --help`).
+`--height`, `--max-items`, `--fade-secs`, `--font-size`,
+`--capture-pointer` / `--no-capture-pointer`, plus `--config <PATH>` and
+`--help` (see `wkeys --help`).

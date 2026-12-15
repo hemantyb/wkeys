@@ -36,10 +36,11 @@ struct WKeys {
 
 impl WKeys {
     fn new(is_overlay: bool, cfg: Config, _cx: &mut Context<Self>) -> Self {
+        let capture_pointer = cfg.capture_pointer;
         Self {
             entries: Vec::new(),
             error: None,
-            rx: spawn_input_listener(),
+            rx: spawn_input_listener(capture_pointer),
             input_region_cleared: false,
             is_overlay,
             cfg,

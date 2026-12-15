@@ -13,20 +13,20 @@ pub enum InputEvent {
     Error(String),
 }
 
-pub fn spawn_input_listener() -> mpsc::Receiver<InputEvent> {
+pub fn spawn_input_listener(capture_pointer: bool) -> mpsc::Receiver<InputEvent> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        if let Err(err) = run_listener(tx.clone()) {
+        if let Err(err) = run_listener(tx.clone(), capture_pointer) {
             let _ = tx.send(InputEvent::Error(err));
         }
     });
     rx
 }
 
-fn run_listener(tx: mpsc::Sender<InputEvent>) -> Result<(), String> {
-    let devices = discover_devices()?;
+fn run_listener(tx: mpsc::Sender<InputEvent>, capture_pointer: bool) -> Result<(), String> {
+    let devices = discover_devices(capture_pointer)?;
     if devices.is_empty() {
-        return Err(no_devices_message());
+        return Err(no_devices_message(capture_pointer));
     }
 
     let mut opened = Vec::new();
@@ -34,6 +34,11 @@ fn run_listener(tx: mpsc::Sender<InputEvent>) -> Result<(), String> {
     for path in devices {
         match Device::open(&path) {
             Ok(dev) => {
+                // Re-check now that the device is open: when pointer capture
+                // is disabled, don't keep pointer-only devices at all.
+                if !include_device(classify_device(&dev), capture_pointer) {
+                    continue;
+                }
                 if let Err(err) = dev.set_nonblocking(true) {
                     // If we can't set nonblocking, skip this device.
                     eprintln!(
@@ -57,10 +62,10 @@ fn run_listener(tx: mpsc::Sender<InputEvent>) -> Result<(), String> {
         if !permission_denied.is_empty() {
             return Err(permission_message(&permission_denied));
         }
-        return Err(no_devices_message());
+        return Err(no_devices_message(capture_pointer));
     }
 
-    let mut state = KeyState::new()?;
+    let mut state = KeyState::new(capture_pointer)?;
 
     // Simple polling loop across devices. This keeps dependencies minimal and is
     // reliable enough for a small visualizer.
@@ -92,7 +97,7 @@ fn run_listener(tx: mpsc::Sender<InputEvent>) -> Result<(), String> {
     }
 }
 
-fn discover_devices() -> Result<Vec<PathBuf>, String> {
+fn discover_devices(capture_pointer: bool) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
     let entries = fs::read_dir("/dev/input").map_err(|err| {
         format!("Could not read /dev/input: {err}. This app needs access to Linux input devices.")
@@ -104,9 +109,10 @@ fn discover_devices() -> Result<Vec<PathBuf>, String> {
         if !name.starts_with("event") {
             continue;
         }
-        // Heuristic: keep devices that look like keyboards or mice/buttons.
+        // Heuristic: keep keyboards, and pointer devices only when pointer
+        // capture is enabled.
         if let Ok(dev) = Device::open(&path) {
-            if is_relevant_device(&dev) {
+            if include_device(classify_device(&dev), capture_pointer) {
                 out.push(path);
             }
         } else {
@@ -119,22 +125,44 @@ fn discover_devices() -> Result<Vec<PathBuf>, String> {
     Ok(out)
 }
 
-fn is_relevant_device(dev: &Device) -> bool {
-    let supported = dev.supported_events();
-    if supported.contains(evdev::EventType::KEY) {
-        if let Some(keys) = dev.supported_keys() {
-            // Keyboard-ish or has mouse buttons.
-            let has_keyboard = keys.contains(KeyCode::KEY_A)
-                || keys.contains(KeyCode::KEY_ENTER)
-                || keys.contains(KeyCode::KEY_SPACE);
-            let has_mouse_buttons = keys.contains(KeyCode::BTN_LEFT)
-                || keys.contains(KeyCode::BTN_RIGHT)
-                || keys.contains(KeyCode::BTN_MIDDLE);
-            return has_keyboard || has_mouse_buttons;
-        }
-        return true;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeviceClass {
+    KeyboardOnly,
+    PointerOnly,
+    Hybrid,
+    /// Supports KEY events but its key set couldn't be read; kept either way
+    /// (pointer *events* are still gated in `KeyState` when disabled).
+    Unknown,
+    Irrelevant,
+}
+
+fn classify_device(dev: &Device) -> DeviceClass {
+    if !dev.supported_events().contains(evdev::EventType::KEY) {
+        return DeviceClass::Irrelevant;
     }
-    false
+    let Some(keys) = dev.supported_keys() else {
+        return DeviceClass::Unknown;
+    };
+    let has_keyboard = keys.contains(KeyCode::KEY_A)
+        || keys.contains(KeyCode::KEY_ENTER)
+        || keys.contains(KeyCode::KEY_SPACE);
+    let has_pointer_buttons = keys.contains(KeyCode::BTN_LEFT)
+        || keys.contains(KeyCode::BTN_RIGHT)
+        || keys.contains(KeyCode::BTN_MIDDLE);
+    match (has_keyboard, has_pointer_buttons) {
+        (true, true) => DeviceClass::Hybrid,
+        (true, false) => DeviceClass::KeyboardOnly,
+        (false, true) => DeviceClass::PointerOnly,
+        (false, false) => DeviceClass::Irrelevant,
+    }
+}
+
+fn include_device(class: DeviceClass, capture_pointer: bool) -> bool {
+    match class {
+        DeviceClass::Irrelevant => false,
+        DeviceClass::KeyboardOnly | DeviceClass::Hybrid | DeviceClass::Unknown => true,
+        DeviceClass::PointerOnly => capture_pointer,
+    }
 }
 
 fn permission_message(paths: &[PathBuf]) -> String {
@@ -152,22 +180,30 @@ fn permission_message(paths: &[PathBuf]) -> String {
     )
 }
 
-fn no_devices_message() -> String {
-    "No keyboard/mouse input devices found under /dev/input. \
-     Make sure you're on Linux with evdev devices available."
-        .to_string()
+fn no_devices_message(capture_pointer: bool) -> String {
+    if capture_pointer {
+        "No keyboard/mouse input devices found under /dev/input. \
+         Make sure you're on Linux with evdev devices available."
+            .to_string()
+    } else {
+        "No keyboard input devices found under /dev/input. \
+         Make sure you're on Linux with evdev devices available."
+            .to_string()
+    }
 }
 
 struct KeyState {
     xkb: XkbState,
     pressed: BTreeSet<u16>,
+    capture_pointer: bool,
 }
 
 impl KeyState {
-    fn new() -> Result<Self, String> {
+    fn new(capture_pointer: bool) -> Result<Self, String> {
         Ok(Self {
             xkb: XkbState::new()?,
             pressed: BTreeSet::new(),
+            capture_pointer,
         })
     }
 
@@ -175,6 +211,11 @@ impl KeyState {
         match ev.destructure() {
             EventSummary::Key(_, key, value) => {
                 let code = key.code();
+                // Pointer capture disabled: ignore mouse/touchpad buttons even
+                // on hybrid devices that stay open for keyboard events.
+                if !self.capture_pointer && mouse_button_label(code).is_some() {
+                    return None;
+                }
                 let is_press = value == 1;
                 let is_release = value == 0;
                 let is_repeat = value == 2;
@@ -433,6 +474,21 @@ impl XkbState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn include_device_respects_capture_pointer() {
+        // Disabled (default): pointer-only devices excluded, keyboards and
+        // hybrids (kept for their keys) included.
+        assert!(!include_device(DeviceClass::PointerOnly, false));
+        assert!(include_device(DeviceClass::KeyboardOnly, false));
+        assert!(include_device(DeviceClass::Hybrid, false));
+        assert!(include_device(DeviceClass::Unknown, false));
+        assert!(!include_device(DeviceClass::Irrelevant, false));
+        // Enabled: pointer devices included too.
+        assert!(include_device(DeviceClass::PointerOnly, true));
+        assert!(include_device(DeviceClass::Hybrid, true));
+        assert!(!include_device(DeviceClass::Irrelevant, true));
+    }
 
     #[test]
     fn compose_joins_modifiers_and_key() {
