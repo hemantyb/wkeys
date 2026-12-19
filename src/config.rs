@@ -40,6 +40,9 @@ pub struct Config {
     pub max_items: usize,
     pub fade_secs: f32,
     pub font_size: f32,
+    /// Chip corner radius in px (0 = square). Default matches the previous
+    /// hard-coded `rounded_lg` (0.5rem ≈ 8px).
+    pub border_radius: f32,
     /// Capture mouse/touchpad button presses in addition to keyboard keys.
     /// Default off: pointer-only devices are not opened at all.
     pub capture_pointer: bool,
@@ -56,6 +59,7 @@ impl Default for Config {
             max_items: 8,
             fade_secs: 3.0,
             font_size: 14.0,
+            border_radius: 8.0,
             capture_pointer: false,
         }
     }
@@ -84,6 +88,9 @@ fade_secs = 3.0
 
 # Chip text size in pixels.
 font_size = 14.0
+
+# Chip corner radius in pixels (0 = square corners).
+border_radius = 8.0
 
 # Capture mouse/touchpad button presses (Mouse Left, Mouse Right, ...) in
 # addition to keyboard keys. When false (default), pointer-only devices are
@@ -177,6 +184,7 @@ fn sanitize(cfg: &mut Config) {
     check("height", &mut cfg.height, 40.0, 1000.0, d.height);
     check("fade_secs", &mut cfg.fade_secs, 0.5, 60.0, d.fade_secs);
     check("font_size", &mut cfg.font_size, 8.0, 72.0, d.font_size);
+    check("border_radius", &mut cfg.border_radius, 0.0, 50.0, d.border_radius);
     if !(1..=50).contains(&cfg.max_items) {
         eprintln!(
             "wkeys: warning: config max_items = {} out of range [1, 50]; using {}",
@@ -197,6 +205,7 @@ pub struct CliOverrides {
     pub max_items: Option<usize>,
     pub fade_secs: Option<f32>,
     pub font_size: Option<f32>,
+    pub border_radius: Option<f32>,
     pub capture_pointer: Option<bool>,
 }
 
@@ -216,6 +225,8 @@ Options:
       --max-items <N>     Recent presses shown at once (default 8)
       --fade-secs <S>     Seconds before a press fades away (default 3)
       --font-size <PX>    Chip text size (default 14)
+      --border-radius <PX>
+                          Chip corner radius in px, 0 = square (default 8)
       --capture-pointer   Enable mouse/touchpad button capture (default off)
       --no-capture-pointer
                           Disable mouse/touchpad button capture
@@ -276,6 +287,10 @@ pub fn parse_cli(args: &[String]) -> CliOverrides {
             "--font-size" => {
                 out.font_size = Some(parse_f32("--font-size", &take_value("--font-size")))
             }
+            "--border-radius" => {
+                out.border_radius =
+                    Some(parse_f32("--border-radius", &take_value("--border-radius")))
+            }
             "--capture-pointer" => out.capture_pointer = Some(true),
             "--no-capture-pointer" => out.capture_pointer = Some(false),
             other => {
@@ -314,6 +329,9 @@ impl Config {
         if let Some(v) = cli.font_size {
             self.font_size = v;
         }
+        if let Some(v) = cli.border_radius {
+            self.border_radius = v;
+        }
         if let Some(v) = cli.capture_pointer {
             self.capture_pointer = v;
         }
@@ -335,6 +353,7 @@ mod tests {
         assert_eq!(d.height, 120.0);
         assert_eq!(d.max_items, 8);
         assert_eq!(d.fade_secs, 3.0);
+        assert_eq!(d.border_radius, 8.0);
         assert!(!d.capture_pointer);
     }
 
@@ -385,14 +404,44 @@ mod tests {
     }
 
     #[test]
+    fn border_radius_toml_and_cli_override() {
+        // Missing key (config written before this setting existed) = 8.0.
+        let cfg: Config = toml::from_str("max_items = 4\n").unwrap();
+        assert_eq!(cfg.border_radius, 8.0);
+
+        let cfg: Config = toml::from_str("border_radius = 0.0\n").unwrap();
+        assert_eq!(cfg.border_radius, 0.0);
+
+        let mut cfg = Config::default();
+        cfg.apply_cli(&CliOverrides {
+            border_radius: Some(20.0),
+            ..Default::default()
+        });
+        assert_eq!(cfg.border_radius, 20.0);
+
+        let on = parse_cli(&["--border-radius".to_string(), "12".to_string()]);
+        assert_eq!(on.border_radius, Some(12.0));
+    }
+
+    #[test]
     fn sanitize_resets_out_of_range() {
         let mut cfg = Config {
             max_items: 0,
             fade_secs: 999.0,
+            border_radius: 999.0,
             ..Config::default()
         };
         sanitize(&mut cfg);
         assert_eq!(cfg.max_items, 8);
         assert_eq!(cfg.fade_secs, 3.0);
+        assert_eq!(cfg.border_radius, 8.0);
+
+        // In-range values (including the 0 minimum) survive sanitize.
+        let mut cfg = Config {
+            border_radius: 0.0,
+            ..Config::default()
+        };
+        sanitize(&mut cfg);
+        assert_eq!(cfg.border_radius, 0.0);
     }
 }
