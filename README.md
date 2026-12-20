@@ -65,6 +65,7 @@ height = 120.0           # window height in px
 max_items = 8            # recent presses shown at once (1-50)
 fade_secs = 3.0          # seconds before a press fades away (0.5-60)
 font_size = 14.0         # chip text size in px (8-72)
+# font_family = "JetBrains Mono"  # chip font family (default: platform default)
 border_radius = 8.0      # chip corner radius in px (0-50, 0 = square)
 capture_pointer = false  # also show mouse/touchpad button presses
 ```
@@ -74,6 +75,6 @@ not opened at all; hybrid keyboard+pointer devices still provide keyboard
 events, with pointer buttons ignored.
 
 Equivalent flags: `--anchor`, `--margin-x`, `--margin-y`, `--width`,
-`--height`, `--max-items`, `--fade-secs`, `--font-size`, `--border-radius`,
+`--height`, `--max-items`, `--fade-secs`, `--font-size`, `--font-family`, `--border-radius`,
 `--capture-pointer` / `--no-capture-pointer`, plus `--config <PATH>` and
 `--help` (see `wkeys --help`).

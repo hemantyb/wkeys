@@ -40,6 +40,9 @@ pub struct Config {
     pub max_items: usize,
     pub fade_secs: f32,
     pub font_size: f32,
+    /// Chip font family name (e.g. "JetBrains Mono"). `None` = GPUI platform
+    /// default font, which is the previous hard-coded behavior.
+    pub font_family: Option<String>,
     /// Chip corner radius in px (0 = square). Default matches the previous
     /// hard-coded `rounded_lg` (0.5rem ≈ 8px).
     pub border_radius: f32,
@@ -59,6 +62,7 @@ impl Default for Config {
             max_items: 8,
             fade_secs: 3.0,
             font_size: 14.0,
+            font_family: None,
             border_radius: 8.0,
             capture_pointer: false,
         }
@@ -88,6 +92,9 @@ fade_secs = 3.0
 
 # Chip text size in pixels.
 font_size = 14.0
+
+# Chip font family name (uncomment to override the platform default font).
+#font_family = "JetBrains Mono"
 
 # Chip corner radius in pixels (0 = square corners).
 border_radius = 8.0
@@ -185,6 +192,17 @@ fn sanitize(cfg: &mut Config) {
     check("fade_secs", &mut cfg.fade_secs, 0.5, 60.0, d.fade_secs);
     check("font_size", &mut cfg.font_size, 8.0, 72.0, d.font_size);
     check("border_radius", &mut cfg.border_radius, 0.0, 50.0, d.border_radius);
+    // Empty/whitespace-only family = unset (platform default), not a font
+    // literally named "". Unknown names fall back inside GPUI/font-kit.
+    if let Some(family) = &cfg.font_family {
+        let trimmed = family.trim();
+        if trimmed.is_empty() {
+            eprintln!("wkeys: warning: config font_family is empty; using platform default");
+            cfg.font_family = None;
+        } else if trimmed.len() != family.len() {
+            cfg.font_family = Some(trimmed.to_string());
+        }
+    }
     if !(1..=50).contains(&cfg.max_items) {
         eprintln!(
             "wkeys: warning: config max_items = {} out of range [1, 50]; using {}",
@@ -205,6 +223,7 @@ pub struct CliOverrides {
     pub max_items: Option<usize>,
     pub fade_secs: Option<f32>,
     pub font_size: Option<f32>,
+    pub font_family: Option<String>,
     pub border_radius: Option<f32>,
     pub capture_pointer: Option<bool>,
 }
@@ -225,6 +244,8 @@ Options:
       --max-items <N>     Recent presses shown at once (default 8)
       --fade-secs <S>     Seconds before a press fades away (default 3)
       --font-size <PX>    Chip text size (default 14)
+      --font-family <NAME>
+                          Chip font family (default: platform default)
       --border-radius <PX>
                           Chip corner radius in px, 0 = square (default 8)
       --capture-pointer   Enable mouse/touchpad button capture (default off)
@@ -287,6 +308,7 @@ pub fn parse_cli(args: &[String]) -> CliOverrides {
             "--font-size" => {
                 out.font_size = Some(parse_f32("--font-size", &take_value("--font-size")))
             }
+            "--font-family" => out.font_family = Some(take_value("--font-family")),
             "--border-radius" => {
                 out.border_radius =
                     Some(parse_f32("--border-radius", &take_value("--border-radius")))
@@ -329,6 +351,9 @@ impl Config {
         if let Some(v) = cli.font_size {
             self.font_size = v;
         }
+        if let Some(v) = &cli.font_family {
+            self.font_family = Some(v.clone());
+        }
         if let Some(v) = cli.border_radius {
             self.border_radius = v;
         }
@@ -354,6 +379,7 @@ mod tests {
         assert_eq!(d.max_items, 8);
         assert_eq!(d.fade_secs, 3.0);
         assert_eq!(d.border_radius, 8.0);
+        assert_eq!(d.font_family, None);
         assert!(!d.capture_pointer);
     }
 
@@ -421,6 +447,34 @@ mod tests {
 
         let on = parse_cli(&["--border-radius".to_string(), "12".to_string()]);
         assert_eq!(on.border_radius, Some(12.0));
+    }
+
+    #[test]
+    fn font_family_toml_and_cli_override() {
+        // Missing key (config written before this setting existed) = unset.
+        let cfg: Config = toml::from_str("max_items = 4\n").unwrap();
+        assert_eq!(cfg.font_family, None);
+
+        let cfg: Config = toml::from_str("font_family = \"JetBrains Mono\"\n").unwrap();
+        assert_eq!(cfg.font_family.as_deref(), Some("JetBrains Mono"));
+
+        let mut cfg = Config::default();
+        cfg.apply_cli(&CliOverrides {
+            font_family: Some("DejaVu Sans".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(cfg.font_family.as_deref(), Some("DejaVu Sans"));
+
+        let on = parse_cli(&["--font-family".to_string(), "Fira Code".to_string()]);
+        assert_eq!(on.font_family.as_deref(), Some("Fira Code"));
+
+        // Empty/whitespace-only family sanitizes back to unset.
+        let mut cfg = Config {
+            font_family: Some("  ".to_string()),
+            ..Config::default()
+        };
+        sanitize(&mut cfg);
+        assert_eq!(cfg.font_family, None);
     }
 
     #[test]

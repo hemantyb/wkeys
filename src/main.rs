@@ -192,15 +192,20 @@ impl Render for WKeys {
         }
 
         // Outer container is transparent; overlay window itself is transparent.
-        div()
+        // Font family is set here so it inherits to every chip (key, error,
+        // fallback) uniformly; unset = GPUI platform default.
+        let mut container = div()
             .flex()
             .flex_col()
             .size_full()
             .justify_end()
             .items_end()
             .p_4()
-            .bg(rgba(0x00000000))
-            .child(row)
+            .bg(rgba(0x00000000));
+        if let Some(family) = &self.cfg.font_family {
+            container = container.font_family(family.clone());
+        }
+        container.child(row)
     }
 }
 
